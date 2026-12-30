@@ -33,7 +33,7 @@
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 1.25rem;
-      margin-bottom: 1.5rem;
+      margin-bottom: 1.25rem;
     }
     .input-row { display: flex; gap: 0.75rem; }
     input[type="text"] {
@@ -81,6 +81,22 @@
     }
     .chip:hover { border-color: var(--accent); }
 
+    .mode-banner {
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      padding: 0.75rem 1rem;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      margin-bottom: 1.25rem;
+      display: none;
+    }
+    .mode-banner.live {
+      background: rgba(34, 197, 94, 0.12);
+      border-color: rgba(34, 197, 94, 0.45);
+      color: #bbf7d0;
+    }
+
     .error {
       background: rgba(239, 68, 68, 0.12);
       border: 1px solid var(--danger);
@@ -125,12 +141,13 @@
     .score-sub { font-size: 0.8rem; color: var(--muted); }
 
     .bar-bg {
-      width: 100%;
+      width: 240px;
+      max-width: 100%;
       height: 10px;
       background: #0d1326;
       border-radius: 999px;
       overflow: hidden;
-      margin: 0.75rem 0 1.25rem;
+      margin-top: 0.65rem;
     }
     .bar-fill { height: 100%; width: 0%; transition: width 0.4s ease; }
 
@@ -152,11 +169,7 @@
       margin-bottom: 0.45rem;
     }
     .layer ul { list-style: none; padding-left: 0; }
-    .layer li {
-      font-size: 0.9rem;
-      color: var(--text);
-      padding: 0.2rem 0;
-    }
+    .layer li { font-size: 0.9rem; color: var(--text); padding: 0.2rem 0; }
     .layer li::before { content: "• "; color: var(--muted); }
     .clean { color: var(--muted); font-size: 0.88rem; }
   </style>
@@ -165,7 +178,7 @@
   <div class="container">
     <header>
       <h1>PhishGuard</h1>
-      <p>Multi-layer URL analyzer with live VirusTotal & Google Safe Browsing checks</p>
+      <p>Multi-layer URL analyzer with live backend API + browser-side lexical fallback</p>
     </header>
 
     <div class="search-card">
@@ -176,12 +189,14 @@
       <div class="samples">
         <span>Try:</span>
         <span class="chip" onclick="fillSample('https://www.google.com')">google.com</span>
-        <span class="chip" onclick="fillSample('https://testsafebrowsing.appspot.com/s/phishing.html')">GSB Phishing Test</span>
         <span class="chip" onclick="fillSample('https://paypa1-secure.pages.dev/?redirect=https://evil.com')">Typosquat Sample</span>
-        <span class="chip" onclick="fillSample('http://127.0.0.1:8000')">SSRF Test</span>
+        <span class="chip" onclick="fillSample('https://xn--pple-43d.com')">Punycode Homograph</span>
+        <span class="chip" onclick="fillSample('http://user@192.168.1.50/login/verify/account/security/update')">IP + @ Trick</span>
+        <span class="chip" onclick="fillSample('https://testsafebrowsing.appspot.com/s/phishing.html')">GSB Test (needs backend)</span>
       </div>
     </div>
 
+    <div id="modeBanner" class="mode-banner"></div>
     <div id="errorBox" class="error"></div>
 
     <div id="resultCard" class="result-card">
@@ -198,7 +213,7 @@
 
       <div class="meta">
         <div><strong>Input URL:</strong> <span id="inputUrl"></span></div>
-        <div><strong>Final URL:</strong> <span id="finalUrl"></span></div>
+        <div><strong>Normalized URL:</strong> <span id="finalUrl"></span></div>
       </div>
 
       <div id="layersContainer" class="layers"></div>
@@ -206,8 +221,29 @@
   </div>
 
   <script>
-    // Local dev default. Replace with your deployed backend URL (e.g. Render) when live.
+    // Replace with your live FastAPI URL if deployed; otherwise falls back to browser-only analysis.
     const API_BASE = "http://127.0.0.1:8000";
+
+    const SUSPICIOUS_TLDS = new Set([
+      "tk", "ml", "ga", "cf", "gq", "xyz", "top", "zip", "mov",
+      "work", "click", "link", "support", "rest", "fit", "cam"
+    ]);
+    const URL_SHORTENERS = new Set([
+      "bit.ly", "tinyurl.com", "t.co", "rb.gy", "goo.gl", "ow.ly",
+      "is.gd", "buff.ly", "cutt.ly", "shorturl.at"
+    ]);
+    const ABUSED_HOSTING = [
+      ".pages.dev", ".netlify.app", ".workers.dev", ".vercel.app",
+      ".github.io", ".gitlab.io", ".weebly.com", ".wixsite.com"
+    ];
+    const HIGH_VALUE_BRANDS = [
+      "paypal", "google", "microsoft", "apple", "amazon", "netflix",
+      "facebook", "instagram", "chase", "wellsfargo", "sbi", "hdfc",
+      "icici", "axisbank", "binance", "coinbase", "github", "dropbox"
+    ];
+    const REDIRECT_PARAMS = new Set([
+      "url", "redirect", "next", "dest", "destination", "target", "goto", "return"
+    ]);
 
     function fillSample(u) {
       document.getElementById("urlInput").value = u;
@@ -221,9 +257,11 @@
       const url = document.getElementById("urlInput").value.trim();
       const btn = document.getElementById("scanBtn");
       const errBox = document.getElementById("errorBox");
+      const banner = document.getElementById("modeBanner");
       const resCard = document.getElementById("resultCard");
 
       errBox.style.display = "none";
+      banner.style.display = "none";
       if (!url) {
         errBox.textContent = "Please enter a URL to analyze.";
         errBox.style.display = "block";
@@ -235,21 +273,196 @@
       resCard.style.display = "none";
 
       try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
         const resp = await fetch(`${API_BASE}/api/scan`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url })
+          body: JSON.stringify({ url }),
+          signal: controller.signal
         });
+        clearTimeout(timer);
+        if (!resp.ok) throw new Error("Backend returned HTTP " + resp.status);
         const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail || "Scan failed.");
+
+        banner.className = "mode-banner live";
+        banner.textContent = "Connected to live Python backend — all 5 layers active (VirusTotal, Google Safe Browsing, DNS, WHOIS, SSL, and HTML inspection).";
+        banner.style.display = "block";
         renderReport(data);
-      } catch (err) {
-        errBox.textContent = `Could not reach analyzer backend at ${API_BASE}. (${err.message})`;
-        errBox.style.display = "block";
+      } catch {
+        // Automatic browser-only fallback
+        const fallbackData = analyzeInBrowser(url);
+        banner.className = "mode-banner";
+        banner.textContent = "Offline / GitHub Pages mode: FastAPI backend not reachable. Running browser-side lexical & structural checks only (API threat feeds, DNS, WHOIS, SSL, and HTML fetching require running api.py locally).";
+        banner.style.display = "block";
+        renderReport(fallbackData);
       } finally {
         btn.disabled = false;
         btn.textContent = "Analyze URL";
       }
+    }
+
+    function shannonEntropy(str) {
+      if (!str) return 0;
+      const freq = {};
+      for (const ch of str) freq[ch] = (freq[ch] || 0) + 1;
+      const len = str.length;
+      return -Object.values(freq).reduce((sum, c) => sum + (c / len) * Math.log2(c / len), 0);
+    }
+
+    function similarity(a, b) {
+      const m = a.length, n = b.length;
+      if (!m || !n) return 0;
+      const dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+      for (let j = 1; j <= n; j++) dp[0][j] = j;
+      for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+          dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+        }
+      }
+      return 1 - dp[m][n] / Math.max(m, n);
+    }
+
+    function isPrivateIP(host) {
+      if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
+      if (/^10\./.test(host) || /^192\.168\./.test(host)) return true;
+      if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return true;
+      return false;
+    }
+
+    function analyzeInBrowser(rawUrl) {
+      let url = rawUrl.trim();
+      if (!/^https?:\/\//i.test(url)) url = "http://" + url;
+
+      let parsed;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return {
+          input_url: rawUrl,
+          final_url: url,
+          risk_score: 40,
+          verdict: "SUSPICIOUS (INVALID URL FORMAT)",
+          layers: {
+            unfurl_and_normalization: ["Could not parse URL structure."],
+            threat_intelligence: ["Skipped (requires Python backend)."],
+            lexical_and_infrastructure: [],
+            content_inspection: ["Skipped (requires Python backend)."]
+          }
+        };
+      }
+
+      const l1 = [], l3 = [];
+      let score = 0;
+      const host = parsed.hostname.toLowerCase();
+      const parts = host.split(".");
+      const tld = parts.length > 1 ? parts[parts.length - 1] : "";
+      const mainDomain = parts.length >= 2 ? parts[parts.length - 2] : host;
+      const subParts = parts.length > 2 ? parts.slice(0, -2) : [];
+      const regDomain = parts.length >= 2 ? `${mainDomain}.${tld}` : host;
+
+      // Layer 1 (offline checks)
+      if (URL_SHORTENERS.has(regDomain)) {
+        score += 10;
+        l1.push(`Uses URL shortener (${regDomain}); destination cannot be unfurled in browser-only mode.`);
+      }
+      if (isPrivateIP(host)) {
+        score += 40;
+        l1.push(`SSRF guard warning: targets private/internal host (${host}).`);
+      }
+      if (host.includes("xn--") || /[^\x00-\x7F]/.test(rawUrl)) {
+        score += 35;
+        l1.push(`Homograph/Punycode or non-ASCII characters detected in hostname: ${host}`);
+      }
+
+      // Layer 3 (lexical checks)
+      if (url.length > 75) {
+        score += 10;
+        l3.push(`Unusually long URL (${url.length} characters).`);
+      }
+      if (url.includes("@")) {
+        score += 30;
+        l3.push("Contains '@' symbol (often used to mask the real destination).");
+      }
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+        score += 35;
+        l3.push(`Uses raw IP address instead of domain name: ${host}`);
+      }
+      if (SUSPICIOUS_TLDS.has(tld)) {
+        score += 20;
+        l3.push(`Uses commonly abused top-level domain (.${tld}).`);
+      }
+      if (ABUSED_HOSTING.some(s => host.endsWith(s))) {
+        score += 15;
+        l3.push(`Hosted on a free static platform often abused by phishing kits (${regDomain}).`);
+      }
+      if (subParts.length >= 3) {
+        score += 15;
+        l3.push(`Deeply nested subdomains detected: ${subParts.join(".")}`);
+      }
+      for (const [key, val] of parsed.searchParams.entries()) {
+        if (REDIRECT_PARAMS.has(key.toLowerCase()) && /^https?:\/\//i.test(val)) {
+          score += 15;
+          l3.push(`Query parameter '${key}' contains an embedded redirect URL.`);
+          break;
+        }
+      }
+
+      // Brand spoofing in subdomains
+      const subJoined = subParts.join(".");
+      for (const brand of HIGH_VALUE_BRANDS) {
+        if (subJoined.includes(brand) && !mainDomain.includes(brand)) {
+          score += 35;
+          l3.push(`Possible brand spoofing: '${brand}' appears in subdomain, not main domain.`);
+          break;
+        }
+      }
+
+      // Typosquatting across tokens
+      const tokens = new Set(host.split(/[-._]/));
+      let typoFound = false;
+      for (const tok of tokens) {
+        if (tok.length < 4 || HIGH_VALUE_BRANDS.includes(tok)) continue;
+        const norm = tok.replace(/0/g, "o").replace(/1/g, "l").replace(/3/g, "e").replace(/4/g, "a").replace(/5/g, "s");
+        for (const brand of HIGH_VALUE_BRANDS) {
+          if (similarity(norm, brand) >= 0.8) {
+            score += 30;
+            l3.push(`Possible typosquatting token '${tok}' closely mimics '${brand}'.`);
+            typoFound = true;
+            break;
+          }
+        }
+        if (typoFound) break;
+      }
+
+      const ent = shannonEntropy(mainDomain);
+      if (mainDomain.length >= 12 && ent >= 3.6) {
+        score += 15;
+        l3.push(`High domain entropy (${ent.toFixed(2)}); looks randomly generated.`);
+      }
+      if (parsed.protocol !== "https:") {
+        score += 15;
+        l3.push("Connection is not using HTTPS.");
+      }
+
+      score = Math.min(100, score);
+      let verdict = "LOW RISK (LIKELY SAFE)";
+      if (score >= 60) verdict = "HIGH RISK (PHISHING / MALICIOUS)";
+      else if (score >= 30) verdict = "SUSPICIOUS (PROCEED WITH CAUTION)";
+
+      return {
+        input_url: rawUrl,
+        final_url: url,
+        risk_score: score,
+        verdict,
+        layers: {
+          unfurl_and_normalization: l1,
+          threat_intelligence: ["Skipped in browser-only mode (run api.py locally for VirusTotal & Google Safe Browsing)."],
+          lexical_and_infrastructure: l3,
+          content_inspection: ["Skipped in browser-only mode (run api.py locally for DNS, WHOIS, SSL & HTML checks)."]
+        }
+      };
     }
 
     function renderReport(data) {
