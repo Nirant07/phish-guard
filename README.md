@@ -8,7 +8,7 @@
 A multi-layered phishing and malicious URL detection engine built in Python, paired with a FastAPI REST backend and a lightweight dark-mode web dashboard.
 
 > **Live UI Preview:** [https://nirant07.github.io/phish-guard/](https://nirant07.github.io/phish-guard/)  
-> *Note: GitHub Pages and Netlify only host static frontends. The live dashboard requires the Python FastAPI backend (`api.py`) to be running locally or on a Python host to execute scans, protect API keys, and perform DNS/WHOIS/SSL/content inspection.*
+> *Note: GitHub Pages only host static frontends. The live dashboard requires the Python FastAPI backend (`api.py`) to be running locally or on a Python host to execute scans, protect API keys, and perform DNS/WHOIS/SSL/content inspection.*
 
 ---
 
