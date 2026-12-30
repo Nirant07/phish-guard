@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PhishGuard — Multi-Layer URL Analyzer</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --card: #131a30;
+      --border: #253052;
+      --text: #e6ecf8;
+      --muted: #93a1c0;
+      --accent: #4f8cff;
+      --safe: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 2rem 1rem 4rem;
+    }
+    .container { max-width: 860px; margin: 0 auto; }
+    header { text-align: center; margin-bottom: 2rem; }
+    header h1 { font-size: 2rem; letter-spacing: -0.02em; margin-bottom: 0.4rem; }
+    header p { color: var(--muted); font-size: 0.95rem; }
+
+    .search-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.25rem;
+      margin-bottom: 1.5rem;
+    }
+    .input-row { display: flex; gap: 0.75rem; }
+    input[type="text"] {
+      flex: 1;
+      background: #0d1326;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.85rem 1rem;
+      border-radius: 10px;
+      font-size: 1rem;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--accent); }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      padding: 0.85rem 1.5rem;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .samples {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.85rem;
+      font-size: 0.8rem;
+      color: var(--muted);
+      align-items: center;
+    }
+    .chip {
+      background: #1a2340;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 0.78rem;
+    }
+    .chip:hover { border-color: var(--accent); }
+
+    .error {
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid var(--danger);
+      color: #fecaca;
+      padding: 0.9rem 1.1rem;
+      border-radius: 10px;
+      margin-bottom: 1.25rem;
+      display: none;
+    }
+
+    .result-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.5rem;
+      display: none;
+    }
+    .summary {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+      padding-bottom: 1.25rem;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 1.25rem;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.35rem 0.85rem;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      letter-spacing: 0.03em;
+    }
+    .badge.safe { background: rgba(34, 197, 94, 0.18); color: var(--safe); }
+    .badge.warn { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
+    .badge.danger { background: rgba(239, 68, 68, 0.18); color: var(--danger); }
+
+    .score-box { text-align: right; }
+    .score-num { font-size: 2.4rem; font-weight: 800; line-height: 1; }
+    .score-sub { font-size: 0.8rem; color: var(--muted); }
+
+    .bar-bg {
+      width: 100%;
+      height: 10px;
+      background: #0d1326;
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 0.75rem 0 1.25rem;
+    }
+    .bar-fill { height: 100%; width: 0%; transition: width 0.4s ease; }
+
+    .meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 1.25rem; word-break: break-all; }
+    .meta strong { color: var(--text); }
+
+    .layers { display: grid; gap: 0.85rem; }
+    .layer {
+      background: #0e1529;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.95rem 1.1rem;
+    }
+    .layer h3 {
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 0.45rem;
+    }
+    .layer ul { list-style: none; padding-left: 0; }
+    .layer li {
+      font-size: 0.9rem;
+      color: var(--text);
+      padding: 0.2rem 0;
+    }
+    .layer li::before { content: "• "; color: var(--muted); }
+    .clean { color: var(--muted); font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>PhishGuard</h1>
+      <p>Multi-layer URL analyzer with live VirusTotal & Google Safe Browsing checks</p>
+    </header>
+
+    <div class="search-card">
+      <div class="input-row">
+        <input id="urlInput" type="text" placeholder="Paste any URL (e.g. https://example.com)" />
+        <button id="scanBtn" onclick="runScan()">Analyze URL</button>
+      </div>
+      <div class="samples">
+        <span>Try:</span>
+        <span class="chip" onclick="fillSample('https://www.google.com')">google.com</span>
+        <span class="chip" onclick="fillSample('https://testsafebrowsing.appspot.com/s/phishing.html')">GSB Phishing Test</span>
+        <span class="chip" onclick="fillSample('https://paypa1-secure.pages.dev/?redirect=https://evil.com')">Typosquat Sample</span>
+        <span class="chip" onclick="fillSample('http://127.0.0.1:8000')">SSRF Test</span>
+      </div>
+    </div>
+
+    <div id="errorBox" class="error"></div>
+
+    <div id="resultCard" class="result-card">
+      <div class="summary">
+        <div>
+          <span id="verdictBadge" class="badge"></span>
+          <div class="bar-bg"><div id="scoreBar" class="bar-fill"></div></div>
+        </div>
+        <div class="score-box">
+          <div id="scoreNum" class="score-num">0</div>
+          <div class="score-sub">RISK SCORE / 100</div>
+        </div>
+      </div>
+
+      <div class="meta">
+        <div><strong>Input URL:</strong> <span id="inputUrl"></span></div>
+        <div><strong>Final URL:</strong> <span id="finalUrl"></span></div>
+      </div>
+
+      <div id="layersContainer" class="layers"></div>
+    </div>
+  </div>
+
+  <script>
+    // Local dev default. Replace with your deployed backend URL (e.g. Render) when live.
+    const API_BASE = "http://127.0.0.1:8000";
+
+    function fillSample(u) {
+      document.getElementById("urlInput").value = u;
+    }
+
+    document.getElementById("urlInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") runScan();
+    });
+
+    async function runScan() {
+      const url = document.getElementById("urlInput").value.trim();
+      const btn = document.getElementById("scanBtn");
+      const errBox = document.getElementById("errorBox");
+      const resCard = document.getElementById("resultCard");
+
+      errBox.style.display = "none";
+      if (!url) {
+        errBox.textContent = "Please enter a URL to analyze.";
+        errBox.style.display = "block";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Scanning...";
+      resCard.style.display = "none";
+
+      try {
+        const resp = await fetch(`${API_BASE}/api/scan`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url })
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "Scan failed.");
+        renderReport(data);
+      } catch (err) {
+        errBox.textContent = `Could not reach analyzer backend at ${API_BASE}. (${err.message})`;
+        errBox.style.display = "block";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Analyze URL";
+      }
+    }
+
+    function renderReport(data) {
+      const score = data.risk_score;
+      const badge = document.getElementById("verdictBadge");
+      const bar = document.getElementById("scoreBar");
+
+      badge.textContent = data.verdict;
+      badge.className = "badge";
+      if (score >= 60) {
+        badge.classList.add("danger");
+        bar.style.background = "var(--danger)";
+      } else if (score >= 30) {
+        badge.classList.add("warn");
+        bar.style.background = "var(--warn)";
+      } else {
+        badge.classList.add("safe");
+        bar.style.background = "var(--safe)";
+      }
+
+      document.getElementById("scoreNum").textContent = score;
+      bar.style.width = `${score}%`;
+      document.getElementById("inputUrl").textContent = data.input_url;
+      document.getElementById("finalUrl").textContent = data.final_url;
+
+      const container = document.getElementById("layersContainer");
+      container.innerHTML = "";
+      for (const [name, items] of Object.entries(data.layers || {})) {
+        const div = document.createElement("div");
+        div.className = "layer";
+        const title = name.replace(/_/g, " ");
+        if (!items || items.length === 0) {
+          div.innerHTML = `<h3>${title}</h3><div class="clean">No anomalies detected.</div>`;
+        } else {
+          const list = items.map(item => `<li>${escapeHtml(item)}</li>`).join("");
+          div.innerHTML = `<h3>${title}</h3><ul>${list}</ul>`;
+        }
+        container.appendChild(div);
+      }
+
+      document.getElementById("resultCard").style.display = "block";
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
+  </script>
+</body>
+</html>
